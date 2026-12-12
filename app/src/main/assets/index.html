@@ -37,11 +37,15 @@ nav button{flex:1;border:0;background:none;padding:12px 4px;font-weight:600;colo
 .row>input{flex:1 1 0}.row>.btn{flex:none}
 .card{word-break:break-word}
 input[type=date],input[type=datetime-local]{padding:8px 6px}
+
+.hit{color:#0b5ed7;font-size:14px;line-height:1.3;display:inline-block;margin-top:2px}
 </style></head><body>
 <header class="bar"><h1>Quản lý PX</h1><div class="st" id="stat">Chưa có dữ liệu</div></header>
 
 <section class="view on" id="v-bill">
   <div class="row"><input id="q" placeholder="Mã phiếu xuất (gõ cả mã hoặc vài số cuối)" autocomplete="off"><button class="btn o" id="scan" title="Quét">Quét</button></div>
+  <div class="row"><input id="qp" placeholder="Tìm theo sản phẩm (vd: chinsu 720, mirinda)" autocomplete="off"></div>
+  <label class="ck" id="rg"><input type="checkbox" id="inrange"> Chỉ tìm sản phẩm trong khoảng ngày bên dưới</label>
   <div class="row"><input type="date" id="d1"><input type="date" id="d2"></div>
   <div class="row"><button class="btn g" id="find" style="flex:1">Tìm</button></div>
   <label class="ck"><input type="checkbox" id="onlysale" checked> Chỉ phiếu bán hàng (bỏ phiếu hủy, chuyển kho…)</label>
@@ -2495,23 +2499,30 @@ async function onFile(f) {
 }
 
 // ---------- danh sách phiếu ----------
-let SHOWN = 40;
+let SHOWN = 40, FN = null;
 function search(more) {
   if (!more) SHOWN = 40;
   const box = $('list');
   if (!DB) { box.innerHTML = '<div class="msg info">Vào mục <b>Dữ liệu</b> để nạp file Chi tiết phiếu xuất (.xlsx) trước.</div>'; return; }
   const q = $('q').value.trim().toLowerCase(), d1 = $('d1').value, d2 = $('d2').value, only = $('onlysale').checked;
+  const terms = fold($('qp').value).split(/\s+/).filter(Boolean), pset = new Set();
+  if (terms.length) { if (!FN || FN.db !== DB) FN = { db: DB, a: DB.names.map(fold) }; FN.a.forEach((n, i) => { if (terms.every(t => n.includes(t))) pset.add(i); }); }
+  const inr = !terms.length || $('inrange').checked;
   const res = DB.bills.filter(b => {
     if (only && !b[4]) return false;
+    if (terms.length && !b[7].some(l => pset.has(l[0]))) return false;
     if (q) return b[0].toLowerCase().includes(q);
+    if (!inr) return true;
     const iso = tsParts(b[1]).iso; return (!d1 || iso >= d1) && (!d2 || iso <= d2);
   });
+  let sumQty = 0; if (terms.length) res.forEach(b => b[7].forEach(l => { if (pset.has(l[0])) sumQty += l[2]; }));
   if (!res.length) { box.innerHTML = '<div class="msg bad">Không có phiếu nào khớp.</div>'; return; }
-  let h = '<div class="mut" style="margin:4px 0 8px">' + res.length + ' phiếu</div>';
+  let h = '<div class="mut" style="margin:4px 0 8px">' + res.length + ' phiếu' + (terms.length ? ', tổng ' + (Number.isInteger(sumQty) ? sumQty : sumQty.toFixed(3)) + ' sản phẩm khớp (' + pset.size + ' mặt hàng)' : '') + '</div>';
   res.slice(0, SHOWN).forEach(b => {
     const t = tsParts(b[1]);
     h += '<div class="card"><b>Siêu thị:</b> ' + esc(DB.store || '') + '<br><b>Mã phiếu xuất:</b> ' + esc(b[0]) + (PRINTED[b[0]] ? '<span class="tag">Đã in</span>' : '') + (b[4] ? '' : '<span class="tag w">' + esc(DB.forms[b[2]] || 'Không phải bán hàng') + '</span>') +
       '<br><b>Ngày xuất:</b> ' + t.d + '/' + t.m + '/' + t.y + ' ' + t.H + ':' + t.M + '<br><b>Tổng tiền:</b> ' + money2(billTotal(b)) + '<br><b>Khách hàng:</b> ' + esc(b[6] || 'Khách lẻ') +
+      (terms.length ? b[7].filter(l => pset.has(l[0])).map(l => '<br><span class="hit">• ' + esc(DB.names[l[0]].toLocaleLowerCase('vi')) + ' — SL ' + (Number.isInteger(l[2]) ? l[2] : l[2].toFixed(3)) + ', giá ' + money(l[4]) + '</span>').join('') : '') +
       '<div class="acts"><button class="btn o s" data-pv="' + esc(b[0]) + '">Xem trước</button><button class="btn s" data-pr="' + esc(b[0]) + '">In bill</button></div></div>';
   });
   if (res.length > SHOWN) h += '<button class="btn o" style="width:100%" id="more">Hiện thêm (' + (res.length - SHOWN) + ' phiếu nữa)</button>';
@@ -2675,7 +2686,7 @@ async function doScan() {
 
 // ---------- khởi động ----------
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => { document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b)); document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + b.dataset.v)); });
-$('find').onclick = () => search(); $('q').onkeydown = e => { if (e.key === 'Enter') search(); }; $('onlysale').onchange = () => search();
+$('find').onclick = () => search(); $('q').onkeydown = $('qp').onkeydown = e => { if (e.key === 'Enter') search(); }; $('inrange').onchange = () => search(); $('onlysale').onchange = () => search();
 $('list').onclick = e => { const t = e.target; if (t.dataset.pv) openSheet(t.dataset.pv); else if (t.dataset.pr) openSheet(t.dataset.pr); else if (t.id === 'more') { SHOWN += 40; search(true); } };
 $('loadbtn').onclick = () => $('file').click(); $('file').onchange = e => { const f = e.target.files[0]; if (f) onFile(f); e.target.value = ''; };
 $('scan').onclick = doScan; $('back').onclick = () => { $('sheet').classList.remove('on'); CUR = null; };
