@@ -43,9 +43,8 @@ input[type=date],input[type=datetime-local]{padding:8px 6px}
 <header class="bar"><h1>Quản lý PX</h1><div class="st" id="stat">Chưa có dữ liệu</div></header>
 
 <section class="view on" id="v-bill">
-  <div class="row"><input id="q" placeholder="Mã phiếu xuất (gõ cả mã hoặc vài số cuối)" autocomplete="off"><button class="btn o" id="scan" title="Quét">Quét</button></div>
-  <div class="row"><input id="qp" placeholder="Tìm theo sản phẩm (vd: chinsu 720, mirinda)" autocomplete="off"></div>
-  <label class="ck" id="rg"><input type="checkbox" id="inrange"> Chỉ tìm sản phẩm trong khoảng ngày bên dưới</label>
+  <div class="row"><input id="q" placeholder="Mã phiếu hoặc tên sản phẩm (vd: chinsu 720)" autocomplete="off"><button class="btn o" id="scan" title="Quét">Quét</button></div>
+  <label class="ck" id="rg"><input type="checkbox" id="inrange"> Khi tìm sản phẩm: chỉ trong khoảng ngày bên dưới</label>
   <div class="row"><input type="date" id="d1"><input type="date" id="d2"></div>
   <div class="row"><button class="btn g" id="find" style="flex:1">Tìm</button></div>
   <label class="ck"><input type="checkbox" id="onlysale" checked> Chỉ phiếu bán hàng (bỏ phiếu hủy, chuyển kho…)</label>
@@ -2504,8 +2503,8 @@ function search(more) {
   if (!more) SHOWN = 40;
   const box = $('list');
   if (!DB) { box.innerHTML = '<div class="msg info">Vào mục <b>Dữ liệu</b> để nạp file Chi tiết phiếu xuất (.xlsx) trước.</div>'; return; }
-  const q = $('q').value.trim().toLowerCase(), d1 = $('d1').value, d2 = $('d2').value, only = $('onlysale').checked;
-  const terms = fold($('qp').value).split(/\s+/).filter(Boolean), pset = new Set();
+  const raw = $('q').value.trim(), isCode = /^(ov)?\d+$/i.test(raw), q = isCode ? raw.toLowerCase() : '', d1 = $('d1').value, d2 = $('d2').value, only = $('onlysale').checked;
+  const terms = (isCode ? '' : fold(raw)).split(/\s+/).filter(Boolean), pset = new Set();
   if (terms.length) { if (!FN || FN.db !== DB) FN = { db: DB, a: DB.names.map(fold) }; FN.a.forEach((n, i) => { if (terms.every(t => n.includes(t))) pset.add(i); }); }
   const inr = !terms.length || $('inrange').checked;
   const res = DB.bills.filter(b => {
@@ -2686,7 +2685,7 @@ async function doScan() {
 
 // ---------- khởi động ----------
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => { document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b)); document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + b.dataset.v)); });
-$('find').onclick = () => search(); $('q').onkeydown = $('qp').onkeydown = e => { if (e.key === 'Enter') search(); }; $('inrange').onchange = () => search(); $('onlysale').onchange = () => search();
+$('find').onclick = () => search(); $('q').onkeydown = e => { if (e.key === 'Enter') { search(); $('q').blur(); } }; let QT = 0; $('q').oninput = () => { clearTimeout(QT); QT = setTimeout(() => search(), 350); }; $('inrange').onchange = () => search(); $('onlysale').onchange = () => search();
 $('list').onclick = e => { const t = e.target; if (t.dataset.pv) openSheet(t.dataset.pv); else if (t.dataset.pr) openSheet(t.dataset.pr); else if (t.id === 'more') { SHOWN += 40; search(true); } };
 $('loadbtn').onclick = () => $('file').click(); $('file').onchange = e => { const f = e.target.files[0]; if (f) onFile(f); e.target.value = ''; };
 $('scan').onclick = doScan; $('back').onclick = () => { $('sheet').classList.remove('on'); CUR = null; };
