@@ -67,6 +67,8 @@ input[type=date],input[type=datetime-local]{padding:8px 6px}
   </div>
   <div class="box"><h2>Giấy và nét in</h2>
     <label>Chiều rộng vùng in (điểm)<select id="pw"><option value="576">576 · giấy 80mm</option><option value="512">512</option><option value="384">384 · giấy 58mm</option></select></label>
+    <label>Cỡ chữ bill (% so với cỡ đầy khổ giấy, công ty khoảng 93)<input id="fs" type="number" min="60" max="120" step="1" value="93"></label>
+    <label class="ck"><input type="checkbox" id="center"> Căn bill ra giữa giấy (mặc định sát trái)</label>
     <label>Nét chữ khi in<select id="bold"><option value="0">Thường</option><option value="1" selected>Đậm</option><option value="2">Rất đậm</option></select></label>
     <label>Độ đậm (ngưỡng đen 60–230)<input id="th" type="number" min="60" max="230" value="190"></label>
     <label>Đẩy giấy thêm trước khi cắt (mm)<input id="feed" type="number" min="0" max="40" value="10"></label>
@@ -2420,7 +2422,7 @@ const money2 = n => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 const p2 = x => (x < 10 ? '0' : '') + x;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const DPM = 8, FM = '"BillMono","Liberation Mono","Noto Sans Mono","Roboto Mono",monospace';
-const SETS = ['printer', 'ip', 'pw', 'bold', 'th', 'feed'];
+const SETS = ['printer', 'ip', 'pw', 'bold', 'th', 'feed', 'fs'];
 
 // ---------- dữ liệu ----------
 // DB = {file, at, store, names:[], units:[], forms:{}, bills:[[code, ts, form, nv, sale, loyal, cust, lines]]}
@@ -2466,6 +2468,7 @@ function parseXlsx(buf, fname) {
       b = bills[code] = [code, parseTs(r[C.date]), fc, nv, /^xuat ban hang/.test(fold(fn)) ? 1 : 0, C.loy >= 0 && r[C.loy] ? 1 : 0, String(C.cust >= 0 ? r[C.cust] : '').trim(), []];
       order.push(code);
     }
+    if (!b[4] && C.formn >= 0 && /^xuat ban hang/.test(fold(r[C.formn]))) { b[4] = 1; b[2] = C.form >= 0 ? +r[C.form] || 0 : b[2]; b[1] = parseTs(r[C.date]) || b[1]; }
     b[7].push([ix(names, nmap, String(r[C.name] || '').normalize('NFC').replace(/\s+/g, ' ').trim()), ix(units, umap, String(C.unit >= 0 ? r[C.unit] : '').trim()), qty, C.vat >= 0 ? +r[C.vat] || 0 : 0, price, list, amt]);
   }
   if (!order.length) throw new Error('file không có dòng phiếu nào');
@@ -2537,7 +2540,7 @@ function renderBill(b, o, PW) {
   const nLines = b[7].length, H0 = 700 + nLines * 150;
   const c = document.createElement('canvas'); c.width = PW; c.height = H0;
   const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, PW, H0); x.fillStyle = '#000'; x.strokeStyle = '#000'; x.textBaseline = 'alphabetic';
-  const mx = 6, cw = PW - mx * 2, R = mx + cw, W600 = 0.600;
+  const sc = Math.max(0.6, Math.min(1.2, (+o.scale || 100) / 100)), full = PW - 12, cw = full * sc, mx = 6 + (o.center ? (full - cw) / 2 : 0), R = mx + cw, W600 = 0.600;
   const cellA = cw / 39.4, szA = cellA / W600, cellB = cw / 60, szB = cellB / W600;
   const f = (sz, bold) => { x.font = (bold ? 'bold ' : '') + sz + 'px ' + FM; };
   const txt = (s, px, y, al, sz, bold) => { f(sz, bold); x.textAlign = al || 'left'; x.fillText(s, px, y); };
@@ -2559,16 +2562,18 @@ function renderBill(b, o, PW) {
   y += 32; txt('SL', mx + cw * 0.083, y, 'left', szA); txt('Giá bán(VAT)', mx + cw * 0.381, y, 'left', szA); txt('Thành tiền', R, y, 'right', szA);
   y += 12;
   // các dòng hàng
-  const seen = {}, main = [], kem = [];
-  b[7].forEach(l => { if (seen[l[0]] !== undefined && l[4] < l[5] && l[4] < seen[l[0]]) kem.push(l); else { main.push(l); if (seen[l[0]] === undefined) seen[l[0]] = l[4]; } });
-  main.concat(kem).forEach(l => {
-    const name = (kem.indexOf(l) >= 0 ? 'bán kèm: ' : '') + DB.names[l[0]].normalize('NFC').toLocaleLowerCase('vi'), unit = DB.units[l[1]] || '';
+  const seen = {}, main = [], kem = [], gift = [];
+  b[7].forEach(l => { if (l[4] === 0 && l[6] === 0) gift.push(l); else if (seen[l[0]] !== undefined && l[4] < l[5] && l[4] < seen[l[0]]) kem.push(l); else { main.push(l); if (seen[l[0]] === undefined) seen[l[0]] = l[4]; } });
+  main.concat(kem, gift).forEach(l => {
+    const name = (kem.indexOf(l) >= 0 ? 'bán kèm: ' : gift.indexOf(l) >= 0 ? 'quà tặng: ' : '') + DB.names[l[0]].normalize('NFC').toLocaleLowerCase('vi'), unit = DB.units[l[1]] || '';
     const lines = wrapMono(name, 39);
     y += 6;
     lines.forEach((s, i) => { y += (i ? 27 : 25); txt(s, mx, y, 'left', szA); });
     const disc = l[5] > l[4] + 0.5, y1 = y + 34;
     const amt = money(l[6]), pr = money(l[4]), vat = '(VAT:' + l[3] + '%)', qx = mx + cw * 0.108;
-    if (!disc) {
+    if (gift.indexOf(l) >= 0) {
+      y = y1; txt(qtyText(l, unit), qx, y, 'center', szA); txt('0', mx + cw * 0.70, y, 'right', szA); txt('0', R, y, 'right', szA);
+    } else if (!disc) {
       y = y1; txt(qtyText(l, unit), qx, y, 'center', szA); txt(pr, mx + cw * 0.482, y, 'right', szA); txt(vat, mx + cw * 0.722, y, 'right', szA * 0.92); txt(amt, R, y, 'right', szA);
     } else {
       const old = money(l[5]), xr = mx + cw * 0.548; f(szA); const w = x.measureText(old).width;
@@ -2630,8 +2635,8 @@ window.__printCb = (id, j) => { const f = CBS[id]; delete CBS[id]; if (f) f(type
 function b64(u8) { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
 function nat(fn, ip, bytes) { return new Promise(res => { if (!NATIVE) return res({ ok: false, error: 'chỉ in được trong app Android In Bill' }); const id = ++CBN; CBS[id] = res; setTimeout(() => { if (CBS[id]) { delete CBS[id]; res({ ok: false, error: 'máy in không phản hồi' }); } }, 60000); if (fn === 'ping') AndroidPrinter.ping(id, ip, 9100); else AndroidPrinter.send(id, ip, 9100, b64(bytes)); }); }
 function show(id, cls, text) { const m = $(id); m.style.display = 'block'; m.className = 'msg ' + cls; m.textContent = text; }
-function sets() { const s = {}; SETS.forEach(k => s[k] = $(k).value); s.cut = $('cut').checked; s.reprint = $('reprint').checked; s.qr = $('qr').checked; return s; }
-function loadSets() { const s = LS.get('ib_sets2', {}); SETS.forEach(k => { if (s[k] !== undefined) $(k).value = s[k]; }); ['cut', 'reprint', 'qr'].forEach(k => { if (s[k] !== undefined) $(k).checked = s[k]; }); $('ip').style.display = $('printer').value === 'custom' ? 'block' : 'none'; }
+function sets() { const s = {}; SETS.forEach(k => s[k] = $(k).value); s.cut = $('cut').checked; s.center = $('center').checked; s.reprint = $('reprint').checked; s.qr = $('qr').checked; return s; }
+function loadSets() { const s = LS.get('ib_sets2', {}); SETS.forEach(k => { if (s[k] !== undefined) $(k).value = s[k]; }); ['cut', 'reprint', 'qr', 'center'].forEach(k => { if (s[k] !== undefined) $(k).checked = s[k]; }); $('ip').style.display = $('printer').value === 'custom' ? 'block' : 'none'; }
 function printerIP() { const v = $('printer').value; return v === 'custom' ? $('ip').value.trim() : v; }
 async function doPing() { const ip = printerIP(); if (!ip) return show('pmsg', 'bad', 'Nhập IP máy in trước.'); show('pmsg', 'info', 'Đang kết nối ' + ip + '…'); const j = await nat('ping', ip); j.ok ? show('pmsg', 'ok', 'Kết nối được máy in ' + ip + '.') : show('pmsg', 'bad', 'Không kết nối được ' + ip + ': ' + j.error); }
 async function doTest() {
@@ -2643,7 +2648,7 @@ async function doTest() {
 // ---------- xem trước / in ----------
 let CUR = null;
 function timeVal() { const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec($('f-time').value); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) / 1000 : 0; }
-function opts() { return { code: $('f-code').value, nv: $('f-nv').value, ts: timeVal(), cust: $('f-cust').value, last4: $('f-last4').value.replace(/\D/g, ''), look: $('f-look').value, pts: $('f-pts').value, qr: $('qr').checked, reprint: $('reprint').checked }; }
+function opts() { return { code: $('f-code').value, nv: $('f-nv').value, ts: timeVal(), cust: $('f-cust').value, last4: $('f-last4').value.replace(/\D/g, ''), look: $('f-look').value, pts: $('f-pts').value, qr: $('qr').checked, reprint: $('reprint').checked, scale: +$('fs').value || 100, center: $('center').checked }; }
 function redraw() { if (!CUR) return; const c = renderBill(CUR, opts(), +$('pw').value), v = $('pv'); v.width = c.width; v.height = c.height; v.getContext('2d').drawImage(c, 0, 0); }
 function openSheet(code, andPrint) {
   const b = IDX[code]; if (!b) return; CUR = b;
@@ -2676,7 +2681,7 @@ $('loadbtn').onclick = () => $('file').click(); $('file').onchange = e => { cons
 $('scan').onclick = doScan; $('back').onclick = () => { $('sheet').classList.remove('on'); CUR = null; };
 ['f-code', 'f-nv', 'f-time', 'f-cust', 'f-last4', 'f-look', 'f-pts'].forEach(k => $(k).oninput = redraw);
 $('doprint').onclick = doPrint; $('ping').onclick = doPing; $('testtxt').onclick = doTest;
-['printer', 'ip', 'pw', 'bold', 'th', 'feed', 'cut', 'reprint', 'qr'].forEach(k => $(k).onchange = () => { $('ip').style.display = $('printer').value === 'custom' ? 'block' : 'none'; LS.set('ib_sets2', sets()); });
+['printer', 'ip', 'pw', 'bold', 'th', 'feed', 'fs', 'center', 'cut', 'reprint', 'qr'].forEach(k => $(k).onchange = () => { $('ip').style.display = $('printer').value === 'custom' ? 'block' : 'none'; LS.set('ib_sets2', sets()); });
 loadSets(); reindex(); setStat();
 if (DB) { const z = tsParts(DB.bills[0][1]); $('d1').value = $('d2').value = z.iso; }
 (document.fonts && document.fonts.load ? Promise.all([document.fonts.load('24px BillMono'), document.fonts.load('bold 24px BillMono')]) : Promise.resolve()).catch(() => {}).then(() => search());
